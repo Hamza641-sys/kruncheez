@@ -1,5 +1,4 @@
 ﻿import { useState, useEffect } from 'react';
-import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Plus, Edit2, Trash2, Search, X, Check, ToggleLeft, ToggleRight, Tag } from 'lucide-react';
 import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc, serverTimestamp } from 'firebase/firestore';
