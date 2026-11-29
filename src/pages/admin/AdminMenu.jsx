@@ -1,14 +1,16 @@
 ﻿import { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Plus, Edit2, Trash2, Search, X, Check, ToggleLeft, ToggleRight } from 'lucide-react';
+import { Plus, Edit2, Trash2, Search, X, Check, ToggleLeft, ToggleRight, Tag } from 'lucide-react';
 import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc, serverTimestamp } from 'firebase/firestore';
 import { db } from '../../firebase/config';
-import { menuCategories } from '../../data/menuData';
+import { menuCategories as defaultCategories } from '../../data/menuData';
 import toast from 'react-hot-toast';
 
 const toastStyle = { style: { background: '#1A1A1A', color: '#fff', border: '1px solid #E31E24' } };
 
 const emptyItem = { name: '', price: '', category: 'burgers', description: '', img: '', badge: '', available: true };
+const emptyCategory = { name: '', icon: '🍴', description: '' };
 
 const AdminMenu = () => {
   const [items, setItems] = useState([]);
@@ -20,13 +22,33 @@ const AdminMenu = () => {
   const [form, setForm] = useState(emptyItem);
   const [saving, setSaving] = useState(false);
 
+  // Category management
+  const [categories, setCategories] = useState(defaultCategories);
+  const [showCatForm, setShowCatForm] = useState(false);
+  const [catForm, setCatForm] = useState(emptyCategory);
+  const [catSaving, setCatSaving] = useState(false);
+
   const fetchItems = async () => {
     const snap = await getDocs(collection(db, 'menu'));
     setItems(snap.docs.map(d => ({ id: d.id, ...d.data() })));
     setLoading(false);
   };
 
-  useEffect(() => { fetchItems(); }, []);
+  // Load categories from Firestore (custom ones) + merge with defaults
+  const fetchCategories = async () => {
+    try {
+      const snap = await getDocs(collection(db, 'menuCategories'));
+      if (!snap.empty) {
+        const firestoreCats = snap.docs.map(d => ({ firestoreId: d.id, ...d.data() }));
+        // Merge: defaults first, then add any custom ones not in defaults
+        const defaultIds = defaultCategories.map(c => c.id);
+        const customOnly = firestoreCats.filter(c => !defaultIds.includes(c.id));
+        setCategories([...defaultCategories, ...customOnly]);
+      }
+    } catch { /* use defaults */ }
+  };
+
+  useEffect(() => { fetchItems(); fetchCategories(); }, []);
 
   const filtered = items.filter(i => {
     const matchCat = catFilter === 'all' || i.category === catFilter;
@@ -73,6 +95,41 @@ const AdminMenu = () => {
     toast.success(`${item.name} ${!item.customDeal ? 'added to' : 'removed from'} Customize Deal`, toastStyle);
   };
 
+  // ── Add new category ──
+  const handleAddCategory = async () => {
+    if (!catForm.name.trim()) { toast.error('Category name required', toastStyle); return; }
+    const id = catForm.name.toLowerCase().replace(/\s+/g, '_').replace(/[^a-z0-9_]/g, '');
+    if (categories.find(c => c.id === id)) { toast.error('Category already exists', toastStyle); return; }
+    setCatSaving(true);
+    try {
+      await addDoc(collection(db, 'menuCategories'), {
+        id, name: catForm.name.trim(), icon: catForm.icon || '🍴',
+        description: catForm.description || '', createdAt: serverTimestamp(),
+      });
+      toast.success(`Category "${catForm.name}" added!`, toastStyle);
+      setShowCatForm(false);
+      setCatForm(emptyCategory);
+      await fetchCategories();
+    } catch(e) { toast.error('Failed: ' + e.message, toastStyle); }
+    finally { setCatSaving(false); }
+  };
+
+  // ── Delete category (only custom ones) ──
+  const handleDeleteCategory = async (cat) => {
+    const isDefault = defaultCategories.find(c => c.id === cat.id);
+    if (isDefault) { toast.error('Cannot delete default categories', toastStyle); return; }
+    const hasItems = items.filter(i => i.category === cat.id).length;
+    if (hasItems > 0) { toast.error(`Cannot delete — ${hasItems} items use this category`, toastStyle); return; }
+    if (!confirm(`Delete category "${cat.name}"?`)) return;
+    try {
+      const snap = await getDocs(collection(db, 'menuCategories'));
+      const catDoc = snap.docs.find(d => d.data().id === cat.id);
+      if (catDoc) await deleteDoc(doc(db, 'menuCategories', catDoc.id));
+      toast.success('Category deleted', toastStyle);
+      await fetchCategories();
+    } catch(e) { toast.error('Failed', toastStyle); }
+  };
+
   return (
     <div>
       {/* Header */}
@@ -81,9 +138,15 @@ const AdminMenu = () => {
           <h2 className="font-heading font-black text-2xl text-white uppercase">Menu Management</h2>
           <p className="text-krunch-gray font-body text-sm mt-1">{items.length} items in database</p>
         </div>
-        <button onClick={openAdd} className="flex items-center gap-2 btn-primary text-sm">
-          <Plus size={16} /> Add Item
-        </button>
+        <div className="flex gap-2">
+          <button onClick={() => setShowCatForm(true)}
+            className="flex items-center gap-2 border border-krunch-border hover:border-krunch-red text-krunch-gray hover:text-white font-body font-semibold text-sm px-4 py-2.5 rounded-xl transition-all">
+            <Tag size={15} /> Manage Categories
+          </button>
+          <button onClick={openAdd} className="flex items-center gap-2 btn-primary text-sm">
+            <Plus size={16} /> Add Item
+          </button>
+        </div>
       </div>
 
       <div className="flex flex-col gap-4">
@@ -103,7 +166,7 @@ const AdminMenu = () => {
               {items.length}
             </span>
           </button>
-          {menuCategories.map((cat) => {
+          {categories.map((cat) => {
             const count = items.filter(i => i.category === cat.id).length;
             return (
               <button key={cat.id}
@@ -145,7 +208,7 @@ const AdminMenu = () => {
                 </span>
               </button>
 
-              {menuCategories.map((cat) => {
+              {categories.map((cat) => {
                 const count = items.filter(i => i.category === cat.id).length;
                 return (
                   <button key={cat.id}
@@ -180,10 +243,10 @@ const AdminMenu = () => {
           {/* Category title */}
           {catFilter !== 'all' && !search && (
             <div className="flex items-center gap-3 mb-4">
-              <span className="text-2xl">{menuCategories.find(c => c.id === catFilter)?.icon}</span>
+              <span className="text-2xl">{categories.find(c => c.id === catFilter)?.icon}</span>
               <div>
                 <h3 className="font-heading font-bold text-xl text-white uppercase">
-                  {menuCategories.find(c => c.id === catFilter)?.name}
+                  {categories.find(c => c.id === catFilter)?.name}
                 </h3>
                 <p className="text-krunch-gray font-body text-xs">
                   {filtered.length} items
@@ -217,7 +280,7 @@ const AdminMenu = () => {
                       <img src={item.img} alt={item.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
                     ) : (
                       <div className="w-full h-full flex items-center justify-center text-4xl">
-                        {menuCategories.find(c => c.id === item.category)?.icon || '🍴'}
+                        {categories.find(c => c.id === item.category)?.icon || '🍴'}
                       </div>
                     )}
                     <div className="absolute top-2 left-2 bg-black/60 text-white text-[9px] font-bold px-2 py-0.5 rounded uppercase tracking-wider">
@@ -311,7 +374,7 @@ const AdminMenu = () => {
                     <label className="text-krunch-gray font-body text-xs uppercase tracking-wider mb-1.5 block">Category</label>
                     <select value={form.category} onChange={e => setForm({ ...form, category: e.target.value })}
                       className="w-full bg-krunch-black border border-krunch-border rounded-xl px-4 py-3 text-white font-body text-sm focus:outline-none focus:border-krunch-red appearance-none">
-                      {menuCategories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                      {categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                     </select>
                   </div>
                   <div>
@@ -342,9 +405,90 @@ const AdminMenu = () => {
           </>
         )}
       </AnimatePresence>
+      {/* ── CATEGORY MANAGEMENT MODAL ── */}
+      <AnimatePresence>
+        {showCatForm && (
+          <motion.div initial={{ opacity:0 }} animate={{ opacity:1 }} exit={{ opacity:0 }}
+            onClick={() => setShowCatForm(false)}
+            className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4">
+            <motion.div initial={{ scale:0.9, y:20 }} animate={{ scale:1, y:0 }} exit={{ scale:0.9 }}
+              onClick={e => e.stopPropagation()}
+              className="w-full max-w-md bg-krunch-dark border border-krunch-border rounded-2xl overflow-hidden max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between px-6 py-4 border-b border-krunch-border sticky top-0 bg-krunch-dark">
+                <h3 className="font-heading font-bold text-white uppercase">Manage Categories</h3>
+                <button onClick={() => setShowCatForm(false)} className="text-krunch-gray hover:text-white"><X size={18}/></button>
+              </div>
+              <div className="p-6 flex flex-col gap-5">
+
+                {/* Add new category */}
+                <div>
+                  <h4 className="text-krunch-gray font-body text-xs uppercase tracking-wider mb-3">Add New Category</h4>
+                  <div className="flex flex-col gap-3">
+                    <div className="grid grid-cols-4 gap-3">
+                      <div>
+                        <label className="text-krunch-gray font-body text-xs mb-1 block">Icon</label>
+                        <input type="text" value={catForm.icon} onChange={e => setCatForm({...catForm, icon: e.target.value})}
+                          placeholder="🍴" maxLength={2}
+                          className="w-full bg-krunch-black border border-krunch-border rounded-xl px-3 py-3 text-white font-body text-lg text-center focus:outline-none focus:border-krunch-red transition-colors"/>
+                      </div>
+                      <div className="col-span-3">
+                        <label className="text-krunch-gray font-body text-xs mb-1 block">Category Name *</label>
+                        <input type="text" value={catForm.name} onChange={e => setCatForm({...catForm, name: e.target.value})}
+                          placeholder="e.g. Desserts"
+                          className="w-full bg-krunch-black border border-krunch-border rounded-xl px-4 py-3 text-white font-body text-sm focus:outline-none focus:border-krunch-red transition-colors"/>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="text-krunch-gray font-body text-xs mb-1 block">Description (optional)</label>
+                      <input type="text" value={catForm.description} onChange={e => setCatForm({...catForm, description: e.target.value})}
+                        placeholder="e.g. Sweet treats and desserts"
+                        className="w-full bg-krunch-black border border-krunch-border rounded-xl px-4 py-3 text-white font-body text-sm focus:outline-none focus:border-krunch-red transition-colors"/>
+                    </div>
+                    <button onClick={handleAddCategory} disabled={catSaving}
+                      className="w-full flex items-center justify-center gap-2 bg-krunch-red hover:bg-krunch-darkred text-white font-heading font-bold py-3 rounded-xl transition-all uppercase tracking-wider disabled:opacity-60">
+                      {catSaving ? 'Adding...' : <><Plus size={15}/> Add Category</>}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Existing categories list */}
+                <div>
+                  <h4 className="text-krunch-gray font-body text-xs uppercase tracking-wider mb-3">
+                    All Categories ({categories.length})
+                  </h4>
+                  <div className="flex flex-col gap-2">
+                    {categories.map(cat => {
+                      const isDefault = defaultCategories.find(c => c.id === cat.id);
+                      const count = items.filter(i => i.category === cat.id).length;
+                      return (
+                        <div key={cat.id} className="flex items-center gap-3 bg-krunch-black border border-krunch-border rounded-xl px-4 py-3">
+                          <span className="text-2xl flex-shrink-0">{cat.icon}</span>
+                          <div className="flex-1 min-w-0">
+                            <p className="text-white font-body font-semibold text-sm">{cat.name}</p>
+                            <p className="text-krunch-gray font-body text-xs">{count} items</p>
+                          </div>
+                          {isDefault ? (
+                            <span className="text-[10px] text-krunch-gray font-body px-2 py-1 bg-krunch-card rounded-lg">Default</span>
+                          ) : (
+                            <button onClick={() => handleDeleteCategory(cat)}
+                              className="w-7 h-7 rounded-lg bg-red-900/20 border border-red-700/30 flex items-center justify-center text-red-400 hover:bg-red-700/30 transition-all flex-shrink-0">
+                              <Trash2 size={12}/>
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };
 
 export default AdminMenu;
+
 
