@@ -138,8 +138,8 @@ const AdminMenu = () => {
           <p className="text-krunch-gray font-body text-sm mt-1">{items.length} items in database</p>
         </div>
         <div className="flex gap-2">
-          <button onClick={() => setShowCatForm(true)}
-            className="flex items-center gap-2 border border-krunch-border hover:border-krunch-red text-krunch-gray hover:text-white font-body font-semibold text-sm px-4 py-2.5 rounded-xl transition-all">
+          <button
+            className="flex items-center gap-2 border border-krunch-border text-krunch-gray font-body font-semibold text-sm px-4 py-2.5 rounded-xl cursor-not-allowed opacity-60">
             <Tag size={15} /> Manage Categories
           </button>
           <button onClick={openAdd} className="flex items-center gap-2 btn-primary text-sm">
